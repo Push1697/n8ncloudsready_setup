@@ -1,0 +1,40 @@
+# Caddyfile for n8n deployment
+# This configuration supports both IP-based and domain-based access
+
+# OPTION 1: IP-based access (for initial deployment)
+# Uncomment the following block and replace YOUR_SERVER_IP with your actual server IP
+# Comment out the domain-based section below
+
+# :80 {
+#     reverse_proxy n8n:5678 {
+#         header_up Host {host}
+#         header_up X-Real-IP {remote_host}
+#         header_up X-Forwarded-For {remote_host}
+#         header_up X-Forwarded-Proto {scheme}
+#     }
+# }
+
+# OPTION 2: Domain-based access with automatic HTTPS (for production)
+# Uncomment this block when you have a domain pointing to your server
+# Replace n8n.yourdomain.com with your actual domain
+
+# n8n.yourdomain.com {
+#     reverse_proxy n8n:5678 {
+#         header_up Host {host}
+#         header_up X-Real-IP {remote_host}
+#         header_up X-Forwarded-For {remote_host}
+#         header_up X-Forwarded-Proto {scheme}
+#     }
+# }
+
+# DEFAULT CONFIGURATION: IP-based HTTP access
+# This is active by default - change in .env file to switch modes
+
+{$N8N_HOST} {
+    reverse_proxy n8n:5678 {
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

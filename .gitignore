@@ -1,0 +1,53 @@
+# Environment variables (contains sensitive data)
+.env
+
+# Docker volumes and data directories
+postgres_data/
+n8n_data/
+caddy_data/
+caddy_config/
+
+# Backup files
+*.sql
+*.tar.gz
+backups/
+n8n-backups/
+
+# Log files
+*.log
+logs/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Editor directories and files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# SSL certificates (if manually managed)
+*.pem
+*.key
+*.crt
+
+# Node modules (if extending n8n)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Python virtual environments (if using automation scripts)
+venv/
+env/
+*.pyc
+__pycache__/
