@@ -1,5 +1,4 @@
 # Environment variables (contains sensitive data)
-.env
 
 # Data directory (contains all persistent data)
 data/
@@ -25,7 +24,6 @@ logs/
 Thumbs.db
 
 # Editor directories and files
-.vscode/
 .idea/
 *.swp
 *.swo
@@ -54,3 +52,4 @@ venv/
 env/
 *.pyc
 __pycache__/
+config.bat

@@ -30,7 +30,7 @@
 # DEFAULT CONFIGURATION: IP-based HTTP access
 # This is active by default - change in .env file to switch modes
 
-{$N8N_HOST} {
+:80 {
     reverse_proxy n8n:5678 {
         header_up Host {host}
         header_up X-Real-IP {remote_host}
@@ -38,3 +38,13 @@
         header_up X-Forwarded-Proto {scheme}
     }
 }
+
+# For domain-based deployment, replace the above with:
+# your-domain.com {
+#     reverse_proxy n8n:5678 {
+#         header_up Host {host}
+#         header_up X-Real-IP {remote_host}
+#         header_up X-Forwarded-For {remote_host}
+#         header_up X-Forwarded-Proto {scheme}
+#     }
+# }
