@@ -1,17 +1,20 @@
 # Environment variables (contains sensitive data)
 .env
 
-# Docker volumes and data directories
+# Data directory (contains all persistent data)
+data/
+
+# Legacy Docker volumes (if migrating from old setup)
 postgres_data/
 n8n_data/
 caddy_data/
 caddy_config/
 
 # Backup files
+backups/
 *.sql
 *.tar.gz
-backups/
-n8n-backups/
+*.backup
 
 # Log files
 *.log

@@ -2,15 +2,16 @@ version: '3.8'
 
 services:
   postgres:
-    image: postgres:14
+    image: postgres:16-alpine
     container_name: n8n_postgres
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
     networks:
       - internal
     healthcheck:
@@ -20,7 +21,7 @@ services:
       retries: 5
 
   n8n:
-    image: n8nio/n8n
+    image: n8nio/n8n:stable
     container_name: n8n_app
     restart: always
     environment:
@@ -37,7 +38,7 @@ services:
       EXECUTIONS_DATA_PRUNE: "true"
       EXECUTIONS_DATA_MAX_AGE: 168
     volumes:
-      - n8n_data:/home/node/.n8n
+      - ./data/n8n:/home/node/.n8n
     networks:
       - internal
       - default
@@ -46,7 +47,7 @@ services:
         condition: service_healthy
 
   caddy:
-    image: caddy:2
+    image: caddy:2-alpine
     container_name: n8n_caddy
     restart: always
     ports:
@@ -54,22 +55,12 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
     networks:
       - default
     depends_on:
       - n8n
-
-volumes:
-  postgres_data:
-    driver: local
-  n8n_data:
-    driver: local
-  caddy_data:
-    driver: local
-  caddy_config:
-    driver: local
 
 networks:
   internal:

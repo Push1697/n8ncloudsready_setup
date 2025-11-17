@@ -137,12 +137,19 @@ While n8n defaults to SQLite for simple setups, a production environment demands
 
 ### Data Persistence
 
-All critical data is stored in Docker volumes:
+All critical data is stored in the local `./data` directory structure:
 
-- `postgres_data`: PostgreSQL database files
-- `n8n_data`: n8n workflows, credentials, and settings
-- `caddy_data`: SSL certificates and Caddy configuration
-- `caddy_config`: Caddy runtime configuration
+- `./data/postgres`: PostgreSQL database files
+- `./data/n8n`: n8n workflows, credentials, and settings
+- `./data/caddy/data`: SSL certificates and Caddy persistent data
+- `./data/caddy/config`: Caddy runtime configuration
+
+**Benefits of Local Directory Storage:**
+- **Easy Backups**: Simple filesystem operations (`cp`, `rsync`, `tar`)
+- **Direct Access**: View and manage data without Docker commands
+- **Portability**: Easy migration between servers
+- **Transparency**: Clear visibility of data location
+- **Version Control**: Can selectively track configuration (excluding sensitive data)
 
 ---
 
@@ -221,26 +228,39 @@ docker compose up -d
 
 **Configuration Highlights:**
 
-- **Image**: `postgres:14` - Stable, long-term support version
+- **Image**: `postgres:16-alpine` - Latest stable PostgreSQL with minimal Alpine Linux base
 - **Health Checks**: Ensures database is ready before n8n starts
-- **Persistent Storage**: Data stored in `postgres_data` volume
+- **Persistent Storage**: Data stored in `./data/postgres` directory (local filesystem)
 - **Environment Variables**: User, password, and database name from `.env`
 - **Network**: Connected only to internal network (not exposed to internet)
 
-**Why PostgreSQL 14?**
+**Why PostgreSQL 16 Alpine?**
 
-PostgreSQL 14 offers excellent stability, performance improvements, and will receive support until November 2026, making it ideal for production deployments.
+PostgreSQL 16 is the latest stable major release offering:
+- **Performance**: Significant query performance improvements and optimizations
+- **Long-term Support**: Will receive support until November 2028
+- **Alpine Base**: Smaller image size (~240MB vs ~380MB) with reduced attack surface
+- **Production Ready**: Battle-tested, mature release ideal for production deployments
+- **Advanced Features**: Enhanced query parallelism, logical replication improvements, and monitoring capabilities
 
 ### 2. n8n Application Service
 
 **Configuration Highlights:**
 
-- **Image**: `n8nio/n8n` - Official n8n Docker image
+- **Image**: `n8nio/n8n:stable` - Official n8n Docker image (stable release channel)
 - **Database Integration**: Configured to use PostgreSQL instead of SQLite
 - **Encryption**: Uses `N8N_ENCRYPTION_KEY` for credential encryption
 - **Webhook Support**: Properly configured webhook URL for external integrations
 - **Data Pruning**: Automatically removes execution data older than 7 days (168 hours)
+- **Persistent Storage**: Data stored in `./data/n8n` directory (local filesystem)
 - **Networks**: Connected to both internal (database) and default (Caddy) networks
+
+**Why n8n:stable Tag?**
+
+- **Stability**: Only receives thoroughly tested releases
+- **Predictability**: Avoids unexpected changes from latest/edge builds
+- **Production Safe**: Recommended tag for production deployments
+- **Version Control**: Explicit versioning for better deployment tracking
 
 **Important Environment Variables:**
 
@@ -257,11 +277,18 @@ PostgreSQL 14 offers excellent stability, performance improvements, and will rec
 
 **Configuration Highlights:**
 
-- **Image**: `caddy:2` - Modern web server with automatic HTTPS
+- **Image**: `caddy:2-alpine` - Modern web server with automatic HTTPS (Alpine Linux base)
 - **Port Exposure**: 80 (HTTP) and 443 (HTTPS)
 - **Configuration**: Loaded from `Caddyfile`
-- **SSL Storage**: Certificates stored in `caddy_data` volume
+- **SSL Storage**: Certificates stored in `./data/caddy/data` directory
+- **Runtime Config**: Stored in `./data/caddy/config` directory
 - **Dependency**: Waits for n8n to be available before starting
+
+**Why Caddy Alpine?**
+
+- **Lightweight**: Smaller image size (~50MB) for faster deployments
+- **Security**: Minimal attack surface with Alpine Linux
+- **Performance**: Same Caddy features with reduced overhead
 
 **How It Works:**
 
@@ -310,6 +337,250 @@ cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1
 3. **Regular Updates**: Keep Docker, OS, and containers updated
 4. **Access Control**: Configure n8n user authentication properly
 5. **HTTPS Only**: Migrate to domain-based deployment for production use
+
+### 🔐 Enhanced Security Configuration
+
+n8n provides extensive security settings that should be configured in your `.env` file for production deployments:
+
+#### Session Management
+
+**JWT Token Duration** (`N8N_USER_MANAGEMENT_JWT_DURATION_HOURS`):
+- **Purpose**: Controls how long users remain logged in without activity
+- **Default**: 168 hours (7 days)
+- **Production Recommendation**: 
+  - Low-security environments: 168 hours (1 week)
+  - Standard environments: 24-72 hours (1-3 days)
+  - High-security environments: 1-8 hours
+- **Impact**: Shorter durations require more frequent logins but improve security
+- **Example**: `N8N_USER_MANAGEMENT_JWT_DURATION_HOURS=24`
+
+**JWT Refresh Timeout** (`N8N_USER_MANAGEMENT_JWT_REFRESH_TIMEOUT_HOURS`):
+- **Purpose**: How often JWT tokens are automatically refreshed during active sessions
+- **Default**: 168 hours
+- **Best Practice**: Match or slightly exceed the JWT duration
+- **Example**: `N8N_USER_MANAGEMENT_JWT_REFRESH_TIMEOUT_HOURS=24`
+
+**JWT Secret** (`N8N_USER_MANAGEMENT_JWT_SECRET`):
+- **Purpose**: Secret key used to sign authentication tokens
+- **Critical**: Must be different from `N8N_ENCRYPTION_KEY`
+- **Generation**: `openssl rand -base64 32`
+- **Warning**: Changing this invalidates all active sessions
+- **Example**: `N8N_USER_MANAGEMENT_JWT_SECRET=Xk9pL2mN3qR5sT7vW9yZ1bC4dF6gH8jK`
+
+#### Login Security & Brute Force Protection
+
+**Maximum Login Attempts** (`N8N_LOGIN_MAX_ATTEMPTS`):
+- **Purpose**: Limits failed login attempts before account lockout
+- **Default**: 5 attempts
+- **Options**:
+  - `5`: Standard security (recommended)
+  - `3`: High security (stricter)
+  - `10`: Lower security (more user-friendly)
+  - `0`: Disabled (NOT recommended for production)
+- **Protection**: Prevents brute-force password attacks
+- **Example**: `N8N_LOGIN_MAX_ATTEMPTS=5`
+
+**Lockout Duration** (`N8N_LOGIN_LOCKOUT_DURATION`):
+- **Purpose**: How long users are locked out after exceeding max attempts
+- **Default**: 30 minutes
+- **Considerations**:
+  - Shorter (10-15 min): More user-friendly, less protection
+  - Standard (30-60 min): Balanced approach
+  - Longer (120+ min): Maximum security, potential user frustration
+- **Example**: `N8N_LOGIN_LOCKOUT_DURATION=30`
+
+#### Password Policy Enforcement
+
+**Minimum Password Length** (`N8N_USER_MANAGEMENT_PASSWORD_MIN_LENGTH`):
+- **Purpose**: Enforces minimum character count for passwords
+- **Default**: 8 characters
+- **Recommendations**:
+  - Minimum acceptable: 8 characters
+  - Standard security: 12 characters
+  - High security: 16+ characters
+- **Example**: `N8N_USER_MANAGEMENT_PASSWORD_MIN_LENGTH=12`
+
+**Password Complexity Requirements**:
+
+These settings enforce password composition rules:
+
+| Variable | Purpose | Default | Recommended |
+|----------|---------|---------|-------------|
+| `N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_UPPERCASE` | Require uppercase letters (A-Z) | `false` | `true` |
+| `N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_LOWERCASE` | Require lowercase letters (a-z) | `false` | `true` |
+| `N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_NUMBER` | Require digits (0-9) | `false` | `true` |
+| `N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_SPECIAL` | Require special chars (!@#$%^&*) | `false` | `true` |
+
+**Example strong password policy**:
+```env
+N8N_USER_MANAGEMENT_PASSWORD_MIN_LENGTH=12
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_UPPERCASE=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_LOWERCASE=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_NUMBER=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_SPECIAL=true
+```
+
+This enforces passwords like: `MyP@ssw0rd123!` (12+ chars with all character types)
+
+#### Security Headers & CORS
+
+**Security Headers** (`N8N_SECURITY_HEADERS_ENABLED`):
+- **Purpose**: Enables HTTP security headers (X-Frame-Options, CSP, etc.)
+- **Default**: `true`
+- **Headers Included**:
+  - `X-Frame-Options: SAMEORIGIN` - Prevents clickjacking
+  - `X-Content-Type-Options: nosniff` - Prevents MIME sniffing
+  - `Strict-Transport-Security` - Enforces HTTPS
+  - `Content-Security-Policy` - Restricts resource loading
+- **Recommendation**: Always keep enabled
+- **Example**: `N8N_SECURITY_HEADERS_ENABLED=true`
+
+**CORS Configuration** (`N8N_ALLOWED_ORIGINS`):
+- **Purpose**: Controls which domains can make cross-origin requests
+- **Default**: `*` (all origins - NOT recommended for production)
+- **Production Setup**: Specify exact allowed domains
+- **Format**: Comma-separated list of full URLs
+- **Example**: 
+  ```env
+  N8N_ALLOWED_ORIGINS=https://n8n.yourdomain.com,https://app.yourdomain.com
+  ```
+
+#### Workflow Execution Security
+
+**Execution Timeout** (`EXECUTIONS_TIMEOUT`):
+- **Purpose**: Maximum time (seconds) a workflow can run
+- **Default**: `-1` (no timeout)
+- **Recommendations**:
+  - Short workflows: 60-300 seconds
+  - Standard workflows: 300-900 seconds (5-15 min)
+  - Long-running workflows: 1800-3600 seconds (30-60 min)
+- **Protection**: Prevents runaway workflows from consuming resources
+- **Example**: `EXECUTIONS_TIMEOUT=600`
+
+**Maximum Execution Timeout** (`EXECUTIONS_TIMEOUT_MAX`):
+- **Purpose**: Absolute maximum timeout limit
+- **Default**: 3600 seconds (1 hour)
+- **Use Case**: Safety net for timeout overrides
+- **Example**: `EXECUTIONS_TIMEOUT_MAX=3600`
+
+#### Instance Access Control
+
+**User Management Mode** (`N8N_USER_MANAGEMENT_DISABLED`):
+- **Purpose**: Disables multi-user features (single-user mode)
+- **Default**: `false` (multi-user enabled)
+- **Use Cases**:
+  - `false`: Team/organization deployment (recommended)
+  - `true`: Personal/single-user deployment
+- **Impact**: When `true`, only instance owner can access
+- **Example**: `N8N_USER_MANAGEMENT_DISABLED=false`
+
+**Instance Owner Email** (`N8N_OWNER_EMAIL`):
+- **Purpose**: Pre-configures the owner account email
+- **Optional**: Can be set during first-time web setup
+- **Use Case**: Automated deployments
+- **Example**: `N8N_OWNER_EMAIL=admin@yourdomain.com`
+
+#### API Security
+
+**Public API Access** (`N8N_PUBLIC_API_DISABLED`):
+- **Purpose**: Controls access to n8n's REST API
+- **Default**: `false` (API enabled with authentication)
+- **Options**:
+  - `false`: API available with proper authentication
+  - `true`: API completely disabled
+- **Recommendation**: Keep enabled with strong authentication
+- **Example**: `N8N_PUBLIC_API_DISABLED=false`
+
+#### Privacy & Telemetry
+
+**Diagnostics/Telemetry** (`N8N_DIAGNOSTICS_ENABLED`):
+- **Purpose**: Sends anonymous usage statistics to n8n
+- **Default**: `false` (disabled)
+- **Data Collected**: Non-sensitive usage patterns, node usage, errors
+- **Privacy**: Enable if you want to support n8n development
+- **Example**: `N8N_DIAGNOSTICS_ENABLED=false`
+
+**Version Notifications** (`N8N_VERSION_NOTIFICATIONS_ENABLED`):
+- **Purpose**: Shows update notifications in UI
+- **Default**: `false`
+- **Recommendation**: Enable for staying informed about updates
+- **Example**: `N8N_VERSION_NOTIFICATIONS_ENABLED=true`
+
+#### Logging & Monitoring
+
+**Log Level** (`N8N_LOG_LEVEL`):
+- **Purpose**: Controls logging verbosity
+- **Options**: `error`, `warn`, `info`, `verbose`, `debug`
+- **Default**: `info`
+- **Recommendations**:
+  - Production: `warn` or `error` (less noise, critical issues only)
+  - Development: `info` or `verbose` (more detail)
+  - Troubleshooting: `debug` (maximum detail)
+- **Example**: `N8N_LOG_LEVEL=warn`
+
+**Log Format** (`N8N_LOG_OUTPUT`):
+- **Purpose**: Format of log output
+- **Options**:
+  - `pretty`: Human-readable, colored (good for development)
+  - `json`: Structured JSON (ideal for log aggregation tools)
+- **Production Recommendation**: Use `json` with log management systems
+- **Example**: `N8N_LOG_OUTPUT=json`
+
+### 🎯 Recommended Production Security Configuration
+
+Here's a comprehensive security configuration for production environments:
+
+```env
+# Session Management (24-hour sessions)
+N8N_USER_MANAGEMENT_JWT_DURATION_HOURS=24
+N8N_USER_MANAGEMENT_JWT_REFRESH_TIMEOUT_HOURS=24
+N8N_USER_MANAGEMENT_JWT_SECRET=<generated-unique-secret>
+
+# Brute Force Protection
+N8N_LOGIN_MAX_ATTEMPTS=5
+N8N_LOGIN_LOCKOUT_DURATION=30
+
+# Strong Password Policy
+N8N_USER_MANAGEMENT_PASSWORD_MIN_LENGTH=12
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_UPPERCASE=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_LOWERCASE=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_NUMBER=true
+N8N_USER_MANAGEMENT_PASSWORD_REQUIRE_SPECIAL=true
+
+# Security Headers & CORS
+N8N_SECURITY_HEADERS_ENABLED=true
+N8N_ALLOWED_ORIGINS=https://n8n.yourdomain.com
+
+# Workflow Safety
+EXECUTIONS_TIMEOUT=600
+EXECUTIONS_TIMEOUT_MAX=3600
+
+# Access Control
+N8N_USER_MANAGEMENT_DISABLED=false
+N8N_PUBLIC_API_DISABLED=false
+
+# Privacy
+N8N_DIAGNOSTICS_ENABLED=false
+
+# Production Logging
+N8N_LOG_LEVEL=warn
+N8N_LOG_OUTPUT=json
+```
+
+### 🔒 Security Best Practices Summary
+
+| Security Layer | Configuration | Impact |
+|----------------|---------------|--------|
+| **Session Security** | Short JWT duration (1-24 hours) | Forces periodic re-authentication |
+| **Login Protection** | 5 max attempts + 30 min lockout | Prevents brute-force attacks |
+| **Password Strength** | 12+ chars + complexity rules | Reduces credential compromise risk |
+| **Transport Security** | HTTPS only (via Caddy) | Encrypts all data in transit |
+| **Data Security** | Strong encryption key | Protects stored credentials |
+| **Network Security** | Internal database network | Isolates database from internet |
+| **Workflow Safety** | Execution timeouts | Prevents resource exhaustion |
+| **API Security** | Authentication required | Controls programmatic access |
+| **Headers** | Security headers enabled | Protects against common web attacks |
+| **Logging** | Warn/error level + JSON format | Monitors issues without noise |
 
 ---
 
@@ -368,36 +639,79 @@ N8N_PROTOCOL=http
 **Backup Commands:**
 
 ```bash
-# Create backup directory
-mkdir -p ~/n8n-backups/$(date +%Y%m%d)
+# Create backup directory with timestamp
+BACKUP_DIR=~/n8n-backups/$(date +%Y%m%d_%H%M%S)
+mkdir -p "$BACKUP_DIR"
 
-# Backup PostgreSQL data
-docker compose exec postgres pg_dump -U $POSTGRES_USER $POSTGRES_DB > ~/n8n-backups/$(date +%Y%m%d)/n8n_db.sql
+# Backup PostgreSQL database (SQL dump)
+docker compose exec -T postgres pg_dump -U ${POSTGRES_USER} ${POSTGRES_DB} > "$BACKUP_DIR/database.sql"
 
-# Backup Docker volumes
-docker run --rm -v n8n_postgres_data:/data -v ~/n8n-backups/$(date +%Y%m%d):/backup ubuntu tar czf /backup/postgres_data.tar.gz /data
-docker run --rm -v n8n_n8n_data:/data -v ~/n8n-backups/$(date +%Y%m%d):/backup ubuntu tar czf /backup/n8n_data.tar.gz /data
-docker run --rm -v n8n_caddy_data:/data -v ~/n8n-backups/$(date +%Y%m%d):/backup ubuntu tar czf /backup/caddy_data.tar.gz /data
+# Backup all data directories (simple copy)
+cp -r ./data "$BACKUP_DIR/data"
 
 # Backup configuration files
-cp .env ~/n8n-backups/$(date +%Y%m%d)/.env
-cp docker-compose.yml ~/n8n-backups/$(date +%Y%m%d)/docker-compose.yml
-cp Caddyfile ~/n8n-backups/$(date +%Y%m%d)/Caddyfile
+cp .env "$BACKUP_DIR/.env"
+cp docker-compose.yml "$BACKUP_DIR/docker-compose.yml"
+cp Caddyfile "$BACKUP_DIR/Caddyfile"
+
+# Alternative: Create compressed archive of entire deployment
+tar -czf "$BACKUP_DIR/n8n-complete-backup.tar.gz" \
+  --exclude='./data/postgres/pgdata/postmaster.pid' \
+  .env docker-compose.yml Caddyfile data/
+
+echo "Backup completed: $BACKUP_DIR"
+```
+
+**Quick Backup (One-liner)**:
+
+```bash
+# Backup everything to timestamped archive
+tar -czf ~/n8n-backup-$(date +%Y%m%d_%H%M%S).tar.gz \
+  --exclude='./data/postgres/pgdata/postmaster.pid' \
+  -C /home/user/n8n .env docker-compose.yml Caddyfile data/
 ```
 
 ### Recovery Process
 
 ```bash
 # Stop all services
+cd /home/user/n8n
 docker compose down
 
-# Restore volumes (example for postgres_data)
-docker run --rm -v n8n_postgres_data:/data -v ~/n8n-backups/20240101:/backup ubuntu tar xzf /backup/postgres_data.tar.gz -C /
+# Restore from backup directory
+BACKUP_DATE="20240101_120000"  # Change to your backup timestamp
 
-# Restore configuration
-cp ~/n8n-backups/20240101/.env ./.env
+# Option 1: Restore from archive
+tar -xzf ~/n8n-backups/$BACKUP_DATE/n8n-complete-backup.tar.gz -C /home/user/n8n
+
+# Option 2: Restore individual components
+cp ~/n8n-backups/$BACKUP_DATE/.env ./
+cp ~/n8n-backups/$BACKUP_DATE/docker-compose.yml ./
+cp ~/n8n-backups/$BACKUP_DATE/Caddyfile ./
+rm -rf ./data
+cp -r ~/n8n-backups/$BACKUP_DATE/data ./
+
+# Fix permissions if needed
+sudo chown -R $USER:$USER ./data
 
 # Start services
+docker compose up -d
+
+echo "Recovery completed from backup: $BACKUP_DATE"
+```
+
+**Database-Only Recovery**:
+
+```bash
+# Stop services
+docker compose down
+
+# Restore just the database
+docker compose up -d postgres
+sleep 10
+docker compose exec -T postgres psql -U ${POSTGRES_USER} -d ${POSTGRES_DB} < ~/n8n-backups/20240101_120000/database.sql
+
+# Start all services
 docker compose up -d
 ```
 
@@ -521,6 +835,369 @@ docker system prune -a
 # Adjust execution data retention in .env
 # Lower EXECUTIONS_DATA_MAX_AGE value
 ```
+
+---
+
+## Complete docker-compose.yml Explanation
+
+This section provides a detailed, line-by-line explanation of the `docker-compose.yml` file that orchestrates the entire n8n deployment.
+
+### File Header
+
+```yaml
+version: '3.8'
+```
+
+**Explanation**: Specifies the Docker Compose file format version. Version 3.8 provides the features we need while maintaining broad compatibility.
+
+---
+
+### Services Section
+
+The `services` section defines the three containers that make up our stack:
+
+#### 1. PostgreSQL Database Service
+
+```yaml
+services:
+  postgres:
+    image: postgres:14
+    container_name: n8n_postgres
+    restart: always
+```
+
+**Breakdown**:
+- `postgres`: Service name used for internal DNS resolution
+- `image: postgres:14`: Uses official PostgreSQL version 14 image from Docker Hub
+- `container_name: n8n_postgres`: Friendly name for the container (makes logs and management easier)
+- `restart: always`: Container automatically restarts if it crashes or after system reboots
+
+```yaml
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGDATA: /var/lib/postgresql/data/pgdata
+```
+
+**Breakdown**:
+- `environment`: Sets environment variables inside the container
+- `${POSTGRES_USER}`: References variable from `.env` file - creates the database superuser
+- `${POSTGRES_PASSWORD}`: Database password loaded from `.env` - **must be strong!**
+- `${POSTGRES_DB}`: Name of the database to create on first startup
+- `PGDATA`: Specifies exact data directory path (required for bind mounts to avoid permission issues)
+
+```yaml
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+```
+
+**Breakdown**:
+- `volumes`: Mounts local directory into container
+- `./data/postgres`: Local directory on host machine (relative to docker-compose.yml)
+- `/var/lib/postgresql/data`: PostgreSQL's internal data directory inside container
+- **Bind Mount**: Direct mapping of host directory to container (not a Docker volume)
+- **Critical**: Without this, all data would be lost when container restarts!
+
+```yaml
+    networks:
+      - internal
+```
+
+**Breakdown**:
+- `networks`: Controls which networks this container connects to
+- `internal`: Only connected to internal network (not accessible from internet)
+- **Security**: Database is completely isolated from external access
+
+```yaml
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+```
+
+**Breakdown**:
+- `healthcheck`: Monitors if the database is actually ready to accept connections
+- `test`: Command to run - `pg_isready` checks if PostgreSQL is accepting connections
+- `interval: 10s`: Check every 10 seconds
+- `timeout: 5s`: Wait max 5 seconds for response
+- `retries: 5`: Try 5 times before marking as unhealthy
+- **Purpose**: Prevents n8n from starting before database is ready
+
+---
+
+#### 2. n8n Application Service
+
+```yaml
+  n8n:
+    image: n8nio/n8n:stable
+    container_name: n8n_app
+    restart: always
+```
+
+**Breakdown**:
+- `n8n`: Service name
+- `image: n8nio/n8n:stable`: Official n8n Docker image, stable release channel
+- `container_name: n8n_app`: Friendly container name
+- `restart: always`: Auto-restart on failure or system reboot
+
+```yaml
+    environment:
+      N8N_HOST: ${N8N_HOST}
+      N8N_PROTOCOL: ${N8N_PROTOCOL}
+      WEBHOOK_URL: ${N8N_PROTOCOL}://${N8N_HOST}/
+```
+
+**Breakdown**:
+- `N8N_HOST`: Public URL or `:80` for IP access - tells n8n how it's being accessed
+- `N8N_PROTOCOL`: `http` or `https` - determines URL scheme
+- `WEBHOOK_URL`: Full URL for webhooks - critical for external services to call back to n8n
+- **Example**: For IP access: `http://:80/`, For domain: `https://n8n.yourdomain.com/`
+
+```yaml
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+```
+
+**Breakdown**:
+- `DB_TYPE: postgresdb`: Tells n8n to use PostgreSQL instead of default SQLite
+- `DB_POSTGRESDB_HOST: postgres`: Uses service name as hostname (Docker DNS resolves this)
+- `DB_POSTGRESDB_PORT: 5432`: Default PostgreSQL port (internal network)
+- `DB_POSTGRESDB_DATABASE`, `DB_POSTGRESDB_USER`, `DB_POSTGRESDB_PASSWORD`: Database credentials from `.env`
+- **Note**: These must match the PostgreSQL service configuration exactly
+
+```yaml
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+```
+
+**Breakdown**:
+- **Most Critical Security Setting**: Encrypts all credentials (API keys, passwords) stored in n8n
+- Must be set before first run
+- **WARNING**: Changing or losing this key makes all encrypted data unrecoverable!
+
+```yaml
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: 168
+```
+
+**Breakdown**:
+- `EXECUTIONS_DATA_PRUNE: "true"`: Enables automatic cleanup of old workflow execution logs
+- `EXECUTIONS_DATA_MAX_AGE: 168`: Keep execution data for 168 hours (7 days)
+- **Purpose**: Prevents database from growing infinitely - adjust based on your needs
+
+```yaml
+    volumes:
+      - ./data/n8n:/home/node/.n8n
+```
+
+**Breakdown**:
+- `./data/n8n`: Local directory on host machine for n8n data
+- `/home/node/.n8n`: n8n's data directory inside container
+- **Bind Mount**: Direct mapping to local filesystem
+- **Stores**: Custom nodes, local files, configuration cache, workflow backups
+
+```yaml
+    networks:
+      - internal
+      - default
+```
+
+**Breakdown**:
+- `internal`: Connects to PostgreSQL
+- `default`: Connects to Caddy proxy
+- **Dual network**: n8n can talk to both database and receive requests from proxy
+
+```yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+```
+
+**Breakdown**:
+- `depends_on`: Controls startup order
+- `postgres`: Wait for postgres service
+- `condition: service_healthy`: Don't start until healthcheck passes
+- **Purpose**: Ensures database is fully ready before n8n attempts connection
+
+---
+
+#### 3. Caddy Reverse Proxy Service
+
+```yaml
+  caddy:
+    image: caddy:2-alpine
+    container_name: n8n_caddy
+    restart: always
+```
+
+**Breakdown**:
+- `caddy`: Service name
+- `image: caddy:2-alpine`: Official Caddy 2.x image with Alpine Linux base (lightweight)
+- `container_name: n8n_caddy`: Friendly name
+- `restart: always`: Auto-restart policy
+
+```yaml
+    ports:
+      - "80:80"
+      - "443:443"
+```
+
+**Breakdown**:
+- `ports`: Maps host ports to container ports (format: `host:container`)
+- `"80:80"`: HTTP traffic - required for Let's Encrypt validation
+- `"443:443"`: HTTPS traffic - serves encrypted connections
+- **Critical**: These are the only ports exposed to the internet
+
+```yaml
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+```
+
+**Breakdown**:
+- `./Caddyfile:/etc/caddy/Caddyfile:ro`: Mounts local Caddyfile into container (`:ro` = read-only)
+- `./data/caddy/data:/data`: Local directory for SSL certificates and persistent data
+- `./data/caddy/config:/config`: Local directory for Caddy's runtime configuration
+- **Bind Mounts**: Direct mapping to local filesystem for easy access and backup
+- **Security**: SSL certificates are safely stored in local directory with proper permissions
+
+```yaml
+    networks:
+      - default
+```
+
+**Breakdown**:
+- `default`: Connected to default network (shared with n8n)
+- **Not** on internal network - Caddy doesn't need direct database access
+
+```yaml
+    depends_on:
+      - n8n
+```
+
+**Breakdown**:
+- `depends_on`: Ensures n8n starts before Caddy
+- **Reason**: Caddy needs n8n to be available to proxy requests to
+
+---
+
+### Data Directory Structure
+
+**All data is stored in local directories** (no Docker named volumes):
+
+```bash
+/home/user/n8n/
+├── docker-compose.yml
+├── Caddyfile
+├── .env
+├── .env.example
+├── README.md
+├── INSTRUCTIONS.md
+└── data/                      # All persistent data
+    ├── postgres/              # PostgreSQL database files
+    │   └── pgdata/           # Actual database data
+    ├── n8n/                  # n8n application data
+    │   ├── .n8n.json        # n8n configuration
+    │   ├── credentials/      # Encrypted credentials
+    │   ├── workflows/        # Custom workflow backups
+    │   └── nodes/           # Custom node installations
+    └── caddy/               # Caddy web server data
+        ├── data/            # SSL certificates
+        └── config/          # Runtime configuration
+```
+
+**Benefits of Local Directory Storage**:
+- **Simple Backups**: Just copy the `data/` directory
+- **Direct Access**: No need for `docker volume` commands
+- **Portability**: Easy to move between servers (tar/rsync)
+- **Transparency**: Clear understanding of data location
+- **Permissions**: Standard filesystem permissions apply
+
+**Storage Requirements**:
+- **postgres/**: Grows with workflow executions (plan for 1-10GB+)
+- **n8n/**: Relatively small (100MB-1GB typically)
+- **caddy/**: Minimal (a few MB for certificates)
+
+---
+
+### Networks Section
+
+```yaml
+networks:
+  internal:
+    driver: bridge
+  default:
+    driver: bridge
+```
+
+**Breakdown**:
+- `networks`: Defines virtual networks for container communication
+- `driver: bridge`: Standard Docker network type for container-to-container communication
+
+**Network Architecture**:
+
+1. **`internal` network** (isolated):
+   - PostgreSQL ↔ n8n
+   - Not accessible from outside
+   - Provides security isolation for database
+
+2. **`default` network** (exposed):
+   - Caddy ↔ n8n
+   - Caddy exposes ports 80/443 to internet
+   - n8n receives proxied requests from Caddy
+
+**Security Model**:
+```
+Internet → Caddy (default network) → n8n (both networks) → PostgreSQL (internal network)
+```
+
+PostgreSQL is completely isolated from internet access!
+
+---
+
+### How It All Works Together
+
+**Startup Sequence**:
+
+1. **PostgreSQL starts first**
+   - Creates database if not exists
+   - Healthcheck begins monitoring
+   - Waits until `pg_isready` succeeds
+
+2. **n8n waits for PostgreSQL health**
+   - Once PostgreSQL is healthy, n8n starts
+   - Connects to database on internal network
+   - Initializes tables and schema
+   - Loads encrypted credentials using `N8N_ENCRYPTION_KEY`
+
+3. **Caddy starts after n8n**
+   - Loads Caddyfile configuration
+   - If domain configured, requests SSL certificate
+   - Begins accepting traffic on ports 80/443
+   - Forwards all requests to `n8n:5678`
+
+**Request Flow**:
+```
+User Browser
+    ↓ (HTTPS/HTTP)
+Caddy Proxy (ports 80/443)
+    ↓ (HTTP, internal)
+n8n Application (port 5678)
+    ↓ (PostgreSQL protocol)
+PostgreSQL Database (port 5432)
+```
+
+**Data Persistence**:
+- All containers can be deleted and recreated
+- Data in volumes survives container removal
+- Same volumes reattach on restart
+- Zero data loss on updates or restarts
 
 ---
 

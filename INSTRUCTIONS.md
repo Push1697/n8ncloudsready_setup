@@ -385,34 +385,37 @@ Caddy will automatically:
 ### Manual Backup
 
 ```bash
-# Create backup directory
-mkdir -p ~/n8n-backups/$(date +%Y%m%d_%H%M%S)
+# Create backup directory with timestamp
+BACKUP_DIR=~/n8n-backups/$(date +%Y%m%d_%H%M%S)
+mkdir -p "$BACKUP_DIR"
 
-# Backup database
-docker compose exec -T postgres pg_dump -U n8n_user n8n_db > ~/n8n-backups/$(date +%Y%m%d_%H%M%S)/database.sql
+# Navigate to n8n directory
+cd /home/user/n8n
 
-# Backup configuration
-cp .env ~/n8n-backups/$(date +%Y%m%d_%H%M%S)/.env
-cp docker-compose.yml ~/n8n-backups/$(date +%Y%m%d_%H%M%S)/docker-compose.yml
-cp Caddyfile ~/n8n-backups/$(date +%Y%m%d_%H%M%S)/Caddyfile
+# Backup database (SQL dump)
+docker compose exec -T postgres pg_dump -U ${POSTGRES_USER} ${POSTGRES_DB} > "$BACKUP_DIR/database.sql"
 
-# Backup Docker volumes
-docker run --rm \
-  -v n8n_postgres_data:/data \
-  -v ~/n8n-backups/$(date +%Y%m%d_%H%M%S):/backup \
-  ubuntu tar czf /backup/postgres_data.tar.gz -C /data .
+# Backup configuration files
+cp .env "$BACKUP_DIR/.env"
+cp docker-compose.yml "$BACKUP_DIR/docker-compose.yml"
+cp Caddyfile "$BACKUP_DIR/Caddyfile"
 
-docker run --rm \
-  -v n8n_n8n_data:/data \
-  -v ~/n8n-backups/$(date +%Y%m%d_%H%M%S):/backup \
-  ubuntu tar czf /backup/n8n_data.tar.gz -C /data .
+# Backup all data directories (compressed)
+tar -czf "$BACKUP_DIR/data-backup.tar.gz" \
+  --exclude='./data/postgres/pgdata/postmaster.pid' \
+  ./data
 
-docker run --rm \
-  -v n8n_caddy_data:/data \
-  -v ~/n8n-backups/$(date +%Y%m%d_%H%M%S):/backup \
-  ubuntu tar czf /backup/caddy_data.tar.gz -C /data .
+echo "Backup completed in: $BACKUP_DIR"
+ls -lh "$BACKUP_DIR"
+```
 
-echo "Backup completed in ~/n8n-backups/$(date +%Y%m%d_%H%M%S)"
+**Quick One-Line Backup**:
+
+```bash
+# Complete backup as single archive
+tar -czf ~/n8n-backup-$(date +%Y%m%d_%H%M%S).tar.gz \
+  --exclude='./data/postgres/pgdata/postmaster.pid' \
+  -C /home/user/n8n .env docker-compose.yml Caddyfile data/
 ```
 
 ### Automated Daily Backup Script
@@ -425,6 +428,7 @@ cat > ~/n8n-backup.sh << 'EOF'
 # Configuration
 BACKUP_DIR=~/n8n-backups
 RETENTION_DAYS=7
+N8N_DIR=/home/user/n8n
 
 # Create backup directory with timestamp
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -432,25 +436,41 @@ BACKUP_PATH="$BACKUP_DIR/$TIMESTAMP"
 mkdir -p "$BACKUP_PATH"
 
 # Navigate to n8n directory
-cd /home/user/n8n
+cd "$N8N_DIR" || exit 1
 
-# Backup database
-docker compose exec -T postgres pg_dump -U n8n_user n8n_db > "$BACKUP_PATH/database.sql"
+# Load environment variables
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | xargs)
+fi
+
+# Backup database (SQL dump)
+echo "Backing up database..."
+docker compose exec -T postgres pg_dump -U "${POSTGRES_USER}" "${POSTGRES_DB}" > "$BACKUP_PATH/database.sql"
 
 # Backup configuration files
+echo "Backing up configuration files..."
 cp .env "$BACKUP_PATH/.env"
 cp docker-compose.yml "$BACKUP_PATH/docker-compose.yml"
 cp Caddyfile "$BACKUP_PATH/Caddyfile"
 
-# Backup Docker volumes
-docker run --rm -v n8n_postgres_data:/data -v "$BACKUP_PATH":/backup ubuntu tar czf /backup/postgres_data.tar.gz -C /data .
-docker run --rm -v n8n_n8n_data:/data -v "$BACKUP_PATH":/backup ubuntu tar czf /backup/n8n_data.tar.gz -C /data .
-docker run --rm -v n8n_caddy_data:/data -v "$BACKUP_PATH":/backup ubuntu tar czf /backup/caddy_data.tar.gz -C /data .
+# Backup data directories (compressed)
+echo "Backing up data directories..."
+tar -czf "$BACKUP_PATH/data-backup.tar.gz" \
+  --exclude='./data/postgres/pgdata/postmaster.pid' \
+  --exclude='./data/postgres/pgdata/*.pid' \
+  ./data
+
+# Calculate backup size
+BACKUP_SIZE=$(du -sh "$BACKUP_PATH" | cut -f1)
 
 # Remove old backups
+echo "Removing backups older than $RETENTION_DAYS days..."
 find "$BACKUP_DIR" -maxdepth 1 -type d -mtime +$RETENTION_DAYS -exec rm -rf {} \;
 
-echo "Backup completed: $BACKUP_PATH"
+# Log completion
+echo "[$(date)] Backup completed: $BACKUP_PATH (Size: $BACKUP_SIZE)"
+ls -lh "$BACKUP_PATH"
+
 EOF
 
 # Make script executable
@@ -473,43 +493,62 @@ crontab -l
 ### Restore from Backup
 
 ```bash
-# IMPORTANT: Set your backup date
+# Set your backup timestamp
 BACKUP_DATE="20240101_120000"  # Change this to your backup timestamp
+BACKUP_PATH=~/n8n-backups/$BACKUP_DATE
 
 # Stop services
 cd /home/user/n8n
 docker compose down
 
-# Restore configuration
-cp ~/n8n-backups/$BACKUP_DATE/.env ./
-cp ~/n8n-backups/$BACKUP_DATE/docker-compose.yml ./
-cp ~/n8n-backups/$BACKUP_DATE/Caddyfile ./
+# Backup current data (safety measure)
+mv data data.old.$(date +%Y%m%d_%H%M%S)
 
-# Restore Docker volumes
-docker run --rm \
-  -v n8n_postgres_data:/data \
-  -v ~/n8n-backups/$BACKUP_DATE:/backup \
-  ubuntu tar xzf /backup/postgres_data.tar.gz -C /data
+# Restore configuration files
+echo "Restoring configuration files..."
+cp "$BACKUP_PATH/.env" ./
+cp "$BACKUP_PATH/docker-compose.yml" ./
+cp "$BACKUP_PATH/Caddyfile" ./
 
-docker run --rm \
-  -v n8n_n8n_data:/data \
-  -v ~/n8n-backups/$BACKUP_DATE:/backup \
-  ubuntu tar xzf /backup/n8n_data.tar.gz -C /data
+# Restore data directories
+echo "Restoring data directories..."
+tar -xzf "$BACKUP_PATH/data-backup.tar.gz" -C /home/user/n8n
 
-docker run --rm \
-  -v n8n_caddy_data:/data \
-  -v ~/n8n-backups/$BACKUP_DATE:/backup \
-  ubuntu tar xzf /backup/caddy_data.tar.gz -C /data
-
-# Restore database (alternative method)
-# docker compose up -d postgres
-# sleep 10
-# docker compose exec -T postgres psql -U n8n_user -d n8n_db < ~/n8n-backups/$BACKUP_DATE/database.sql
+# Fix permissions
+echo "Fixing permissions..."
+sudo chown -R $USER:$USER ./data
+chmod -R 755 ./data
 
 # Start services
+echo "Starting services..."
 docker compose up -d
 
+# Wait for services to be healthy
+echo "Waiting for services to start..."
+sleep 10
+
+# Check status
+docker compose ps
+
 echo "Restore completed from backup: $BACKUP_DATE"
+echo "Previous data backed up to: data.old.*"
+echo "You can remove the old data once you verify everything works."
+```
+
+**Alternative: Database-Only Restore**
+
+```bash
+# Stop n8n (keep database running)
+docker compose stop n8n
+
+# Restore database
+BACKUP_DATE="20240101_120000"
+docker compose exec -T postgres psql -U ${POSTGRES_USER} -d ${POSTGRES_DB} < ~/n8n-backups/$BACKUP_DATE/database.sql
+
+# Restart all services
+docker compose restart
+
+echo "Database restored from: $BACKUP_DATE"
 ```
 
 ---
